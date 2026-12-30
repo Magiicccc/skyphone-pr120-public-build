@@ -1,0 +1,49 @@
+--- a/Patches/png-input-loop.rs
++++ b/Patches/png-input-loop.rs
+@@ -40,2 +40,4 @@
+ struct ProbeDisplayInfo {
++    #[serde(rename = "backlightState")]
++    device_backlight: Option<String>,
+     current: bool,
+@@ -49,2 +51,3 @@
+     primary: bool,
++    #[serde(default)]
+     backlight_state: String,
+@@ -68,2 +71,7 @@
+         let mut active = integrated.clone().filter(|display| {
++            // Some phones report power only at the root. Never infer a panel on a foldable.
++            if display.backlight_state.is_empty() {
++                return single && display.primary && display.active != Some(false)
++                    && self.device_backlight.as_deref() == Some("activeOn");
++            }
+             display.backlight_state != "off" && display.active.unwrap_or(
+@@ -579,2 +587,25 @@
+     #[test]
++    fn single_panel_root_power_and_missing_panel_power() {
++        let mut info: ProbeDisplayInfo = serde_json::from_str(r#"{
++            "current":true,"backlightState":"activeOn","displays":[
++              {"primary":true,"currentOrientation":"rot0","nativeOrientation":"rot0","type":{"integrated":{}}},
++              {"primary":false,"currentOrientation":"rot0","nativeOrientation":"rot0","type":{"wireless":{}}}
++            ]}"#).unwrap();
++        assert_eq!(info.selection(), ProbeDisplay::Default);
++        info.displays[0].active = Some(false);
++        assert_eq!(info.selection(), ProbeDisplay::Unavailable);
++        info.displays[0].active = None;
++        info.device_backlight = None;
++        assert_eq!(info.selection(), ProbeDisplay::Unavailable);
++        info.device_backlight = Some("off".into());
++        assert_eq!(info.selection(), ProbeDisplay::Unavailable);
++        info.device_backlight = Some("activeOn".into());
++        info.displays[0].backlight_state = "off".into();
++        assert_eq!(info.selection(), ProbeDisplay::Unavailable);
++        info.displays[0].backlight_state.clear();
++        info.displays[1].kind = info.displays[0].kind.clone();
++        assert_eq!(info.selection(), ProbeDisplay::Unavailable);
++    }
++
++    #[test]
+     fn selects_the_touchscreen_for_the_captured_display() {
+@@ -600,2 +631,3 @@
+         let mut info = ProbeDisplayInfo {
++            device_backlight: None,
+             current: true,

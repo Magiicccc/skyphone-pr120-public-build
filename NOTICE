@@ -9,7 +9,8 @@ Spoken replies include code adapted from Mobile Dive 1.0 (27), copyright
 2026 PallavAg, Apache License 2.0, https://github.com/PallavAg/mobile-dive
 (commit 2c44d55). See SkyVoice.txt for dependency and voice credits.
 
-This independent test builder applies ballonzeng/skydive-ios commit 443e657
-(PR 120, single-panel backlight handling). It changes the project, local VPN
-controller, session UI, capabilities, bundle identity and reply URL for an
-external route and personal signing. No signing credentials are included.
+This independent test builder ports the single-panel backlight fix from
+ballonzeng/skydive-ios commit 443e657 (PR 120) to anandx/skydive-ios build
+122. Changes include Simplified Chinese, system Mandarin speech, live session
+instructions, a separate bundle identity and reply URL, and an optional mode
+for a verified external route. No signing credentials are included.
