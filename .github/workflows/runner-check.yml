@@ -1,0 +1,26 @@
+name: Check standard runner availability
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/runner-check.yml']
+permissions: {}
+jobs:
+  check:
+    if: github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 2
+    steps:
+      - name: Report the OS and available Xcode versions without checking out any source
+        shell: bash
+        run: |
+          set -eu
+          uname -sm
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            xcodebuild -version
+            xcrun --sdk iphoneos --show-sdk-version
+            ls -d /Applications/Xcode*.app
+          fi
