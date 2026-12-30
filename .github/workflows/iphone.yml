@@ -1,0 +1,100 @@
+name: SkyPhone PR 120 device build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: skyphone-pr120
+  cancel-in-progress: false
+jobs:
+  iphone:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      HEAD_SHA: 443e657302b9580fe4f8b1113ff379f6424e436c
+      BASE_SHA: 42217f274467e1bb375b81fd816a3a921d20c469
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - name: Check out the build scripts without retaining credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: builder
+      - name: Fetch the public patch and verify its parent
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q app
+          cd app
+          git fetch --quiet --no-tags --depth=2 https://github.com/ballonzeng/skydive-ios.git "$HEAD_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          git diff --stat HEAD^ HEAD
+          python3 ../builder/personal/external.py .
+          git diff --check
+          git diff --exit-code -- Patches dependencies.json
+          python3 - <<'PY'
+          import hashlib, json, pathlib, plistlib
+          patch = json.loads(pathlib.Path("dependencies.json").read_text())["deviceHub"]["probePatch"]
+          data = pathlib.Path(patch["path"]).read_bytes()
+          assert hashlib.sha256(data).hexdigest() == patch["sha256"] == "df783c2befa9f6c4fdc9dc3eb4ea0574dbafdd514ac54bddc8482832f56c7e2a"
+          assert b"device_backlight" in data and b"device_backlight" in pathlib.Path("Patches/png-input-loop.rs").read_bytes()
+          pl = pathlib.Path("Config/Info.plist")
+          info = plistlib.loads(pl.read_bytes())
+          assert info["CFBundleVersion"] == "116"
+          info["CFBundleDisplayName"] = "SkyPhone Fix"
+          info["SkyPhoneBuildSource"] = "PR120-443e657-External"
+          pl.write_bytes(plistlib.dumps(info))
+          pathlib.Path("Config/Local.xcconfig").write_text("PROBE_BUNDLE_ID = net.localtest.skyphonepr120.ipa443e657\nPROBE_TEAM =\n")
+          PY
+      - name: Prepare Xcode and Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          command -v xcodegen >/dev/null || brew install xcodegen
+          command -v rg >/dev/null || brew install ripgrep
+          if ! command -v rustup >/dev/null && ! test -x "$HOME/.cargo/bin/rustup"; then
+            brew install rustup
+            echo "$(brew --prefix rustup)/bin" >> "$GITHUB_PATH"
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Compile device app and run upstream tests
+        working-directory: app
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash Scripts/build-macos.sh
+      - name: Check the unsigned app, its extensions and the native patch
+        if: always() && !cancelled()
+        working-directory: app
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ../output
+          src=.build/DerivedData/Build/Products/Debug-iphoneos/CellUseDemo.app
+          test -s .build/cell-use-demo-unsigned.ipa
+          unzip -tq .build/cell-use-demo-unsigned.ipa
+          test -z "$(find "$src" -name '*.appex' -print -quit)"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$src/Info.plist")
+          xcrun lipo -verify_arch arm64 "$src/$exe"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$src/Info.plist")" = "net.localtest.skyphonepr120.ipa443e657"
+          test "$(/usr/libexec/PlistBuddy -c 'Print SkyPhoneBuildSource' "$src/Info.plist")" = "PR120-443e657-External"
+          grep -R -q 'device_backlight' .build/glide-pairing/Rust/DeviceHubFFI/src
+          cp .build/cell-use-demo-unsigned.ipa ../output/SkyPhone-PR120-443e657-external-unsigned.ipa
+          cd ../output
+          shasum -a 256 *.ipa > SHA256SUMS
+          printf '%s\n' "$HEAD_SHA" > commit.txt
+          xcodebuild -version >> commit.txt
+      - name: Upload only the verified unsigned app and checksums
+        if: always() && !cancelled() && hashFiles('output/SHA256SUMS') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: SkyPhone-PR120-443e657
+          path: output/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
