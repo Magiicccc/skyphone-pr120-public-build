@@ -45,6 +45,13 @@ jobs:
             echo "$(brew --prefix rustup)/bin" >> "$GITHUB_PATH"
           fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Verify Trojan, HTTP CONNECT and SOCKS5 with local test servers
+        working-directory: app
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MACOSX_DEPLOYMENT_TARGET=15.0
+          python3 -B ../builder/personal/tests/proxy_check.py
       - name: Compile device app and run upstream tests
         working-directory: app
         shell: bash
@@ -66,14 +73,14 @@ jobs:
           for ext in SkydiveActivity GlideTunnel; do
             plug="$src/PlugIns/$ext.appex"
             xcrun lipo -verify_arch arm64 "$plug/$ext"
-            test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plug/Info.plist")" = "122.1"
+            test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plug/Info.plist")" = "122.2"
           done
           exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$src/Info.plist")
           xcrun lipo -verify_arch arm64 "$src/$exe"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$src/Info.plist")" = "net.localtest.skyphonepr120.ipa443e657"
-          test "$(/usr/libexec/PlistBuddy -c 'Print SkyPhoneBuildSource' "$src/Info.plist")" = "TF122-PR120-zh-Hans"
+          test "$(/usr/libexec/PlistBuddy -c 'Print SkyPhoneBuildSource' "$src/Info.plist")" = "TF122-PR120-zh-Hans-proxy"
           grep -R -q 'device_backlight' .build/glide-pairing/Rust/DeviceHubFFI/src
-          cp .build/cell-use-demo-unsigned.ipa ../output/SkyPhone-Fix-122-zh-full-unsigned.ipa
+          cp .build/cell-use-demo-unsigned.ipa ../output/SkyPhone-Fix-122.2-zh-full-unsigned.ipa
           cd ../output
           shasum -a 256 *.ipa > SHA256SUMS
           printf '%s\n' "$HEAD_SHA" > commit.txt
@@ -82,7 +89,7 @@ jobs:
         if: always() && !cancelled() && hashFiles('output/SHA256SUMS') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: SkyPhone-Fix-122-zh
+          name: SkyPhone-Fix-122.2-zh
           path: output/
           if-no-files-found: error
           retention-days: 1

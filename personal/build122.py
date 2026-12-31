@@ -8,6 +8,8 @@ import subprocess
 import sys
 
 import mandarin
+import proxy_route
+import proxy_ui
 
 HERE = Path(__file__).resolve().parent
 APP = "Examples/CellUseDemo/"
@@ -125,12 +127,12 @@ def configure(root):
         path = root / name
         info = plistlib.loads(path.read_bytes())
         assert info["CFBundleVersion"] == "122"
-        info["CFBundleVersion"] = "122.1"
+        info["CFBundleVersion"] = "122.2"
         info["CFBundleDisplayName"] = "SkyPhone 连接" if "Tunnel" in name else "SkyPhone Fix"
         if name == "Config/Info.plist":
             assert info["NSSupportsLiveActivities"] and info["NSSupportsLiveActivitiesFrequentUpdates"]
             info["CFBundleURLTypes"][0]["CFBundleURLSchemes"] = ["skyphonepr120"]
-            info["SkyPhoneBuildSource"] = "TF122-PR120-zh-Hans"
+            info["SkyPhoneBuildSource"] = "TF122-PR120-zh-Hans-proxy"
             info["NSCameraUsageDescription"] = "SkyPhone 使用视频库共享屏幕。共享屏幕无需使用摄像头，你可以拒绝摄像头权限。"
             info["NSMicrophoneUsageDescription"] = "实时会话期间，SkyPhone 会将你的语音发送给 OpenAI。"
             info["NSLocalNetworkUsageDescription"] = "SkyPhone 通过本地网络发现这台 iPhone 并进行配对，以便用语音控制手机。"
@@ -143,6 +145,8 @@ if __name__ == "__main__":
     first_frame(checkout)
     mandarin.apply(checkout)
     localize(checkout)
+    proxy_route.apply(checkout)
+    proxy_ui.apply(checkout)
     session(checkout)
     support_personal_signing(checkout)
     configure(checkout)

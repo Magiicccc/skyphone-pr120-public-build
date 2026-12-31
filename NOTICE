@@ -12,5 +12,6 @@ Spoken replies include code adapted from Mobile Dive 1.0 (27), copyright
 This independent test builder ports the single-panel backlight fix from
 ballonzeng/skydive-ios commit 443e657 (PR 120) to anandx/skydive-ios build
 122. Changes include Simplified Chinese, system Mandarin speech, live session
-instructions, a separate bundle identity and reply URL, and an optional mode
-for a verified external route. No signing credentials are included.
+instructions, native HTTP CONNECT and SOCKS5 support, a separate bundle
+identity and reply URL, and an optional mode for a verified external route.
+No signing credentials are included.
