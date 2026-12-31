@@ -1,0 +1,417 @@
+diff --git a/Examples/CellUseDemo/GlideLive.swift b/Examples/CellUseDemo/GlideLive.swift
+--- a/Examples/CellUseDemo/GlideLive.swift
++++ b/Examples/CellUseDemo/GlideLive.swift
+@@ -492,7 +492,14 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+     private var transition = UUID()
+     private var microphone: RTCAudioTrack?
+     private var contactTimeout: Task<Void,Never>?
+-    private var actionInFlight = false
++    private func paceScreenshots(_ fresh: Bool) {
++        let token = skyphone_cellular_link(0, 0)
++        if token != 0 { skyphone_stream_frame(token, fresh ? 1 : 0) }
++    }
++
++    private var actionInFlight = false {
++        didSet { if actionInFlight { paceScreenshots(false) } }
++    }
+     private var publishedSample = ScreenSample()
+     private var dragReference: ScreenSample?
+     private var confirmation: ScreenConfirmation?
+@@ -562,6 +569,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+               let device, model.session?.id == device.id else { return }
+         transition = UUID()
+         needsUnmute = false
++        if paused { paceScreenshots(false) }
+         paused = false
+         armed = true
+         shareAfter = Date()
+@@ -861,6 +869,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+
+     func stop(_ reason: String = "Session ended.", _ end: GlideReport.End = .stopped, allowCellularRestart: Bool = false) {
+         guard active else { return }
++        paceScreenshots(false)
+         displayCapture?.close()
+         displayCapture = nil
+         displayCaptureFrame = nil
+@@ -1018,14 +1027,22 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                 do {
+                     let displayCapture = LiveDisplayCapture()
+                     self.displayCapture = displayCapture
+-                    try await displayCapture.open(foreground: { !model.backgrounded && !self.leftApp }, deliver: { [weak self, weak model] image, stamp in
++                    let pickerToken = skyphone_cellular_link(0, 0)
++                    try await displayCapture.open(foreground: { !model.backgrounded && !self.leftApp }, pickerWaiting: { waiting in
++                        guard pickerToken != 0 else { return }
++                        let samePhone = self.generation == id && model.session?.id == session.id && model.inputReady
++                        skyphone_stream_frame(pickerToken, waiting && samePhone ? 1 : 0)
++                    }, deliver: { [weak self, weak model] image, stamp in
+                         guard let self, let model, self.generation == id, self.streaming, self.micRecovery == nil, !self.redialing,
+                               self.leftApp == model.backgrounded, stamp > self.shareAfter,
+                               model.session?.id == self.device?.id, model.inputReady,
+                               let png = model.latestFrame, self.valid(png),
+                               png.metadata.orientation == .portrait,
+                               let geometry = png.glideGeometry,
+-                              image.size == CGSize(width:png.image.width,height:png.image.height) else { return }
++                              StreamSize.matches(image.size, native: CGSize(width:png.image.width,height:png.image.height)) else { return }
++                        let idle = !self.actionInFlight && !self.touching && self.feedback.pending == nil &&
++                            self.confirmation == nil && (0...0.15).contains(Date().timeIntervalSince(stamp))
++                        self.paceScreenshots(idle)
+                         self.previousLaunchFrame = self.confirmation?.kind == .launch &&
+                             self.displayCaptureRevision == model.inputRevision ? self.displayCaptureFrame : nil
+                         self.displayCaptureRevision = model.inputRevision
+@@ -1040,6 +1057,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                         self.launcher.cancelLaunch()
+                         self.cancelContact()
+                         self.transition = UUID()
++                        self.paceScreenshots(false)
+                         self.displayCaptureFrame = nil
+                         self.clearObservation(.captureGap)
+                         self.shareAfter = max(self.shareAfter, Date())
+@@ -1288,6 +1306,12 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         heartbeat = Task { [weak self] in
+             while !Task.isCancelled {
+                 self?.checkCallHealth()
++                // While explicitly paused, input is sealed. Keep the bounded
++                // orientation check without full-rate local screenshot polling.
++                if let self, self.paused, let device = self.device,
++                   model.session?.id == device.id, !self.actionInFlight {
++                    self.paceScreenshots(true)
++                }
+                 signal.yield(())
+                 let fast = self.map { $0.feedback.pending != nil || Date() <= $0.shareAfter } ?? false
+                 do { try await Task.sleep(for:fast ? .milliseconds(50) : .milliseconds(150),clock:.continuous) } catch { return }
+diff --git a/Examples/CellUseDemo/LiveDisplayCapture.swift b/Examples/CellUseDemo/LiveDisplayCapture.swift
+--- a/Examples/CellUseDemo/LiveDisplayCapture.swift
++++ b/Examples/CellUseDemo/LiveDisplayCapture.swift
+@@ -17,7 +17,7 @@ import CoreImage
+     private var interrupted = false
+     var usable: Bool { attempt.ready(active: true, capturing: source?.isCapturing == true) }
+
+-    func open(foreground: @escaping () -> Bool, deliver: @escaping (CapturedPixels, Date) -> Void, onGap: @escaping () -> Void, fail: @escaping (GlideReport.End) -> Void) async throws {
++    func open(foreground: @escaping () -> Bool, pickerWaiting: (Bool) -> Void, deliver: @escaping (CapturedPixels, Date) -> Void, onGap: @escaping () -> Void, fail: @escaping (GlideReport.End) -> Void) async throws {
+         self.fail = fail
+         self.onGap = onGap
+         self.deliver = deliver
+@@ -31,7 +31,10 @@ import CoreImage
+         picker.isActive = true
+         picker.present(using: .display)
+         var connected = false
+-        defer { if !connected { close() } }
++        defer {
++            pickerWaiting(false)
++            if !connected { close() }
++        }
+         while true {
+             try Task.checkCancellation()
+             if closed { throw CancellationError() }
+@@ -47,6 +50,9 @@ import CoreImage
+                 abort(reason)
+                 throw CancellationError()
+             case .wait:
++                // No remote input is accepted while the system picker is up.
++                // Slow only the redundant polling. Keep orientation and health checks.
++                pickerWaiting(!attempt.sawFrame)
+                 try await Task.sleep(for: .milliseconds(100))
+             }
+         }
+@@ -87,8 +93,11 @@ import CoreImage
+             guard attempt.select(now: ProcessInfo.processInfo.systemUptime) else { return }
+             let config = SCStreamConfiguration()
+             config.capturesAudio = false
+-            config.width = Int(filter.contentRect.width * CGFloat(filter.pointPixelScale))
+-            config.height = Int(filter.contentRect.height * CGFloat(filter.pointPixelScale))
++            let scale = CGFloat(filter.pointPixelScale)
++            let target = StreamSize.requested(CGSize(width: (filter.contentRect.width * scale).rounded(),
++                                                     height: (filter.contentRect.height * scale).rounded()))
++            config.width = Int(target.width)
++            config.height = Int(target.height)
+             let sink = LiveDisplayOutput { [weak self] image, date, terminal in
+                 guard let self, !self.closed else { return }
+                 if terminal { self.abort(.sharingStopped); return }
+@@ -108,7 +117,7 @@ import CoreImage
+             output = sink
+             source = stream
+             do {
+-                try stream.addStreamOutput(sink, type:.screen, sampleHandlerQueue:DispatchQueue(label:"live.sck", qos:.userInitiated))
++                try stream.addStreamOutput(sink, type:.screen, sampleHandlerQueue:sink.samples)
+                 try await stream.startCapture()
+                 guard attempt.start() else { try? await stream.stopCapture(); return }
+                 watcher = Task { [weak self] in
+@@ -127,6 +136,13 @@ import CoreImage
+ }
+
+ private final class LiveDisplayOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
++    let samples = DispatchQueue(label:"live.sck", qos:.userInitiated)
++    private var burst = FrameBurst<CapturedPixels>()
++    private func flushBurst() {
++        if let (image, stamp) = burst.take(now: ProcessInfo.processInfo.systemUptime) {
++            submit(image, at: stamp)
++        }
++    }
+     private var needsProof = true
+     private let receive: @MainActor @Sendable (CapturedPixels?,Date,Bool) -> Void
+     private let pending = OSAllocatedUnfairLock(initialState: SharingMailbox<CapturedPixels>())
+@@ -150,6 +166,7 @@ private final class LiveDisplayOutput: NSObject, SCStreamOutput, SCStreamDelegat
+         guard let raw = info?[.status] as? NSNumber, let status = SCFrameStatus(rawValue:raw.intValue) else { return }
+         if status == .idle { return }
+         guard status == .complete, let pixels = sample.imageBuffer else {
++            burst.invalidate()
+             needsProof = true
+             submit(nil, at: stamp, stopped: status == .stopped)
+             return
+@@ -161,8 +178,9 @@ private final class LiveDisplayOutput: NSObject, SCStreamOutput, SCStreamDelegat
+             guard let image = source.materialize() else { return }
+             needsProof = false
+             submit(.ready(image), at: stamp)
+-        } else {
+-            submit(source, at: stamp)
++        } else if let delay = burst.offer(source, stamp: stamp, now: ProcessInfo.processInfo.systemUptime) {
++            if delay == 0 { flushBurst() }
++            else { samples.asyncAfter(deadline: .now() + delay) { [weak self] in self?.flushBurst() } }
+         }
+     }
+ }
+diff --git a/Examples/CellUseDemo/SharingAttempt.swift b/Examples/CellUseDemo/SharingAttempt.swift
+--- a/Examples/CellUseDemo/SharingAttempt.swift
++++ b/Examples/CellUseDemo/SharingAttempt.swift
+@@ -106,3 +106,24 @@ extension GlideReport.End {
+         }
+     }
+ }
++
++// Serial sample-queue state. The trailing frame must survive a burst even
++// when ScreenCaptureKit subsequently sends only idle callbacks.
++struct FrameBurst<Image> {
++    private var next = 0.0
++    private var queued: (Image, Date)?
++    private var scheduled = false
++    mutating func offer(_ image: Image, stamp: Date, now: Double) -> Double? {
++        queued = (image, stamp)
++        guard !scheduled else { return nil }
++        scheduled = true
++        return max(0, next - now)
++    }
++    mutating func take(now: Double) -> (Image, Date)? {
++        scheduled = false
++        defer { queued = nil }
++        if queued != nil { next = now + 1.0 / 24 }
++        return queued
++    }
++    mutating func invalidate() { queued = nil }
++}
+diff --git a/Examples/CellUseDemo/SkydiveBridge.h b/Examples/CellUseDemo/SkydiveBridge.h
+--- a/Examples/CellUseDemo/SkydiveBridge.h
++++ b/Examples/CellUseDemo/SkydiveBridge.h
+@@ -18,4 +18,5 @@ uint64_t skyphone_stage_text(const uint8_t *bytes, size_t length);
+
+ // Authenticated phone transport only. 0 identify, 1 suspend services,
+ // 2 check suspension, 3 reopen services on the same transport.
++void skyphone_stream_frame(uint64_t token, uint32_t fresh);
+ uint64_t skyphone_cellular_link(uint64_t token, uint32_t operation);
+diff --git a/Examples/CellUseDemo/SkydiveRenderer.swift b/Examples/CellUseDemo/SkydiveRenderer.swift
+--- a/Examples/CellUseDemo/SkydiveRenderer.swift
++++ b/Examples/CellUseDemo/SkydiveRenderer.swift
+@@ -3,6 +3,18 @@ import CoreVideo
+ import CoreImage
+ import Foundation
+
++// Keep input coordinates in native pixels. Only downsample the capture surface.
++enum StreamSize {
++    static func requested(_ native: CGSize) -> CGSize {
++        guard native.height > 1536, native.height > native.width, native.width > 0 else { return native }
++        return CGSize(width: max(2, (native.width * 768 / native.height).rounded() * 2), height: 1536)
++    }
++
++    static func matches(_ actual: CGSize, native: CGSize) -> Bool {
++        actual == native || actual == requested(native)
++    }
++}
++
+ // Immutable Core Image inputs retain their backing surface. The renderer uses
+ // the original color conversion, only after pacing and freshness checks.
+ enum CapturedPixels: Sendable {
+diff --git a/Patches/cellular-restart.rs b/Patches/cellular-restart.rs
+--- a/Patches/cellular-restart.rs
++++ b/Patches/cellular-restart.rs
+@@ -1,6 +1,43 @@
++// A complete, geometry-checked stream frame buys a short pause between
++// screenshots. The hard deadline keeps native orientation checks running.
++#[derive(Default)]
++struct StreamPacing {
++    until: std::sync::Mutex<Option<tokio::time::Instant>>,
++    wake: tokio::sync::Notify,
++}
++impl StreamPacing {
++    fn update(&self, fresh: bool) {
++        let mut lease = self.until.lock().unwrap();
++        if fresh {
++            *lease = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(220));
++        } else if lease.take().is_some() {
++            self.wake.notify_one();
++        }
++    }
++    async fn wait(&self, earliest: tokio::time::Instant) {
++        let limit = earliest + std::time::Duration::from_millis(335);
++        loop {
++            let Some(end) = *self.until.lock().unwrap() else { return };
++            if tokio::time::Instant::now() >= end.min(limit) { return }
++            tokio::select! {
++                _ = self.wake.notified() => (),
++                _ = tokio::time::sleep_until(end.min(limit)) => (),
++            }
++        }
++    }
++}
++#[unsafe(no_mangle)]
++pub extern "C" fn skyphone_stream_frame(token: u64, fresh: u32) {
++    if let Ok(slot) = LINK.lock() {
++        if let Some(link) = slot.as_ref().filter(|s| s.token == token && !s.idle && s.request.is_some()) {
++            link.pacing.update(fresh == 1);
++        }
++    }
++}
+ // One receiver for the one active local phone. No capture/HID
+ // clients survive while parked, only the previously authenticated transport.
+ struct ParkLink {
++    pacing: std::sync::Arc<StreamPacing>,
+     token: u64,
+     // Revocation closes the channel immediately. Only Registration::drop
+     // releases the slot, after the pinned launch worker has been dropped.
+@@ -65,6 +102,7 @@ async fn run_parkable(
+             return Err(input_service_connection_failed());
+         }
+         *slot = Some(ParkLink {
++            pacing: Default::default(),
+             token,
+             request: Some(request),
+             idle: false,
+@@ -93,6 +131,7 @@ async fn run_parkable(
+             let Some(link) = slot.as_mut().filter(|s| s.token == token && s.request.is_some()) else {
+                 return Ok(());
+             };
++            link.pacing.update(false);
+             link.idle = true;
+         }
+         // Suspend all phone services until a new explicit start, even if
+diff --git a/Patches/stream-pacing.patch b/Patches/stream-pacing.patch
+new file mode 100644
+--- /dev/null
++++ b/Patches/stream-pacing.patch
+@@ -0,0 +1,36 @@
++--- a/Rust/DeviceHubFFI/src/protocol.rs
+++++ b/Rust/DeviceHubFFI/src/protocol.rs
++@@ -925,6 +925,7 @@
++     let mut repair_input = false;
++     let mut repairs = 0;
++     let mut refresh_surface = false;
+++    let pacing = LINK.lock().unwrap().as_ref().map(|s| s.pacing.clone()).unwrap_or_default();
++     let mut next_capture = tokio::time::Instant::now();
++     // An adapter clone shares the authenticated tunnel. Keep the launch future
++     // pinned across screenshots and drop it with the input loop on disconnect.
++@@ -996,8 +997,10 @@
++         let display_id = display.id().map(str::to_owned);
++         let capture_enabled = display != ProbeDisplay::Unavailable;
++         let reopen = capture_failures > 0;
+++        let pace = capture_enabled && !reopen && !input_suspended && foreground_ready;
++         let capture = async {
++             tokio::time::sleep_until(capture_at).await;
+++            if pace { pacing.wait(capture_at).await; }
++             if !capture_enabled {
++                 return Ok(None);
++             }
++@@ -1023,12 +1026,14 @@
++                 _ = cancellation.changed() => break 'probe Ok(()),
++                 _ = park.changed() => break 'probe Ok(()),
++                 (monitor, ready) = &mut foreground => {
+++                    pacing.update(false);
++                     foreground.set(monitor.next_change());
++                     foreground_ready = ready;
++                     invalidated = true;
++                 }
++                 _ = &mut launches, if !input_suspended => unreachable!("launch worker never completes"),
++                 command = controls.receive() => {
+++                    pacing.update(false);
++                     if *park.borrow() { break 'probe Ok(()); }
++                     let Some(command) = command else {
++                         break 'probe Err(PublicFailure::new("control_channel_closed",
+diff --git a/Scripts/build-glide-pairing.sh b/Scripts/build-glide-pairing.sh
+--- a/Scripts/build-glide-pairing.sh
++++ b/Scripts/build-glide-pairing.sh
+@@ -215,6 +215,7 @@ patch --batch --forward -F 0 -p1 < "$project_root/Patches/control-loop.patch"
+ python3 ../../Scripts/enable-quick-launch.py
+ cp "$project_root/Patches/cellular-restart.rs" Rust/DeviceHubFFI/src/
+ patch --batch --forward -F 0 -p1 < "$project_root/Patches/cellular-restart.patch"
++patch --batch --forward -F 0 -p1 < "$project_root/Patches/stream-pacing.patch"
+ # Backport iOS 27 Cryptex1 support only in the disposable build tree.
+ mkdir -p Vendor/idevice/idevice/src/services/cryptexd
+ patch --batch --forward -F 0 -p1 < "$project_root/Patches/idevice-cryptex.patch"
+diff --git a/Scripts/test-renderer.sh b/Scripts/test-renderer.sh
+--- a/Scripts/test-renderer.sh
++++ b/Scripts/test-renderer.sh
+@@ -74,6 +74,13 @@ import Foundation
+     }
+
+     static func main() async {
++        let phone = CGSize(width:1206,height:2622)
++        let surface = StreamSize.requested(phone)
++        precondition(surface == CGSize(width:706,height:1536))
++        precondition(StreamSize.matches(surface,native:phone) && StreamSize.matches(phone,native:phone))
++        precondition(!StreamSize.matches(CGSize(width:1536,height:706),native:phone))
++        precondition(!StreamSize.matches(CGSize(width:708,height:1536),native:phone))
++        precondition(StreamSize.requested(CGSize(width:600,height:1200)) == CGSize(width:600,height:1200))
+         await checkCapture()
+         let renderer = SkydiveRenderer(width:64,height:128)
+         let t = Date()
+diff --git a/Scripts/test-sharing-attempt.sh b/Scripts/test-sharing-attempt.sh
+--- a/Scripts/test-sharing-attempt.sh
++++ b/Scripts/test-sharing-attempt.sh
+@@ -27,6 +27,17 @@ for reason in reasons {
+     let saved = try JSONDecoder().decode(GlideReport.End.self, from: data)
+     precondition(saved == reason)
+ }
++var burst = FrameBurst<Int>()
++let stamp = Date(timeIntervalSince1970: 7)
++precondition(burst.offer(1, stamp: stamp, now: 1) == 0)
++precondition(burst.take(now: 1)?.0 == 1)
++precondition(burst.offer(2, stamp: stamp, now: 1.01)! > 0)
++precondition(burst.offer(3, stamp: stamp.addingTimeInterval(1), now: 1.02) == nil)
++let last = burst.take(now: 1.05)
++precondition(last?.0 == 3 && last?.1 == stamp.addingTimeInterval(1))
++precondition(burst.offer(4, stamp: stamp, now: 1.06) != nil)
++burst.invalidate()
++precondition(burst.take(now: 1.10) == nil)
+ var pending = SharingMailbox<Int>()
+ let now = Date()
+ precondition(pending.offer(0, at: now))
+diff --git a/Tests/LaunchWorker/worker.rs b/Tests/LaunchWorker/worker.rs
+--- a/Tests/LaunchWorker/worker.rs
++++ b/Tests/LaunchWorker/worker.rs
+@@ -298,3 +298,29 @@ async fn missing_service_and_cancel() {
+     let _ = healthy.await;
+     assert_eq!(skyphone_launch_state(), 0);
+ }
++
++#[tokio::test(start_paused = true)]
++async fn stream_pause_expires_and_input_wakes_it() {
++    use tokio::time::{Duration, Instant};
++    let pace = StreamPacing::default();
++    let start = Instant::now();
++    pace.wait(start).await;
++    assert_eq!(Instant::now(), start);
++    pace.update(true);
++    pace.wait(start).await;
++    assert_eq!(Instant::now() - start, Duration::from_millis(220));
++    pace.update(true);
++    let now = Instant::now();
++    tokio::join!(pace.wait(now), async {
++        tokio::time::sleep(Duration::from_millis(20)).await;
++        pace.update(false);
++    });
++    assert_eq!(Instant::now() - now, Duration::from_millis(20));
++    pace.update(true);
++    let now = Instant::now();
++    tokio::join!(pace.wait(now), async {
++        tokio::time::sleep(Duration::from_millis(160)).await;
++        pace.update(true);
++    });
++    assert_eq!(Instant::now() - now, Duration::from_millis(335));
++}

@@ -15,3 +15,7 @@ ballonzeng/skydive-ios commit 443e657 (PR 120) to anandx/skydive-ios build
 instructions, native HTTP CONNECT and SOCKS5 support, a separate bundle
 identity and reply URL, and an optional mode for a verified external route.
 No signing credentials are included.
+
+Screen capture pacing and its regression tests are adapted from
+anandx/skydive-ios PR 145, commit 9d806b3e2d3cf90cb2a0277b2474d22d84f57729.
+The independent build combines this patch with PR 120 and builds iOS in Release.

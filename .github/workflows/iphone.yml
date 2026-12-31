@@ -65,7 +65,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ../output
-          src=.build/DerivedData/Build/Products/Debug-iphoneos/CellUseDemo.app
+          src=.build/DerivedData/Build/Products/Release-iphoneos/CellUseDemo.app
+          test ! -e "$src/CellUseDemo.debug.dylib"
           test -s .build/cell-use-demo-unsigned.ipa
           unzip -tq .build/cell-use-demo-unsigned.ipa
           test "$(find "$src" -name '*.appex' | wc -l)" -eq 2
@@ -82,6 +83,7 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$src/Info.plist")" = "net.localtest.skyphonepr120.ipa443e657"
           test "$(/usr/libexec/PlistBuddy -c 'Print SkyPhoneBuildSource' "$src/Info.plist")" = "TF122-PR120-zh-Hans-proxy"
           grep -R -q 'device_backlight' .build/glide-pairing/Rust/DeviceHubFFI/src
+          grep -q 'pacing.wait(capture_at)' .build/glide-pairing/Rust/DeviceHubFFI/src/protocol.rs
           cp .build/cell-use-demo-unsigned.ipa "../output/SkyPhone-Fix-$build-zh-full-unsigned.ipa"
           cd ../output
           shasum -a 256 *.ipa > SHA256SUMS

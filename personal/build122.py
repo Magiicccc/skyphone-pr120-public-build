@@ -14,7 +14,7 @@ import proxy_ui
 HERE = Path(__file__).resolve().parent
 APP = "Examples/CellUseDemo/"
 ID = "net.localtest.skyphonepr120.ipa443e657"
-BUILD = "1223"
+BUILD = "1224"
 
 
 def once(text, old, new):
@@ -57,6 +57,22 @@ def first_frame(root):
     edit(manifest, old_hash, new_hash)
     edit(manifest, "b0d3bf7a42362fcec55cd4a37c2e1c08dcc0b93e2e21e3d187bf38f1bea1c12a",
          "3683768021de24c48eb8c5ee7c3298a75928f9a4569df933e4506dd3f75969b2")
+
+
+def capture_pacing(root):
+    # anandx/skydive-ios PR 145 at 9d806b3e2d3cf90cb2a0277b2474d22d84f57729.
+    # Apply after PR 120. The native patch uses context, not fixed line numbers.
+    patch = (HERE / "stream-pacing.diff").read_bytes().replace(b"\r\n", b"\n")
+    if sha256(patch).hexdigest() != "0f29c0b723a36cd100dcb9eac874ec6ee205377f30a1f308d49af405e6590e8e":
+        raise ValueError("Unexpected upstream pacing patch")
+    subprocess.run(["git", "apply", "--whitespace=error", "-"], input=patch, cwd=root, check=True)
+
+
+def release_build(root):
+    script = root / "Scripts/build-macos.sh"
+    edit(script, "-configuration Debug ", "-configuration Release ")
+    for path in (script, root / "Scripts/package-unsigned.py"):
+        edit(path, "Products/Debug-iphoneos/", "Products/Release-iphoneos/")
 
 
 def localize(root):
@@ -148,6 +164,8 @@ def configure(root):
 if __name__ == "__main__":
     checkout = Path(sys.argv[1]).resolve()
     first_frame(checkout)
+    capture_pacing(checkout)
+    release_build(checkout)
     mandarin.apply(checkout)
     localize(checkout)
     proxy_route.apply(checkout)
