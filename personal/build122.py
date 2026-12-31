@@ -11,6 +11,7 @@ import mandarin
 import proxy_route
 import proxy_ui
 import thermal
+import voice_picker
 
 HERE = Path(__file__).resolve().parent
 APP = "Examples/CellUseDemo/"
@@ -175,3 +176,4 @@ if __name__ == "__main__":
     support_personal_signing(checkout)
     configure(checkout)
     thermal.apply(checkout)
+    voice_picker.apply(checkout)

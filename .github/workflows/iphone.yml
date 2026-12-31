@@ -60,6 +60,7 @@ jobs:
           export MACOSX_DEPLOYMENT_TARGET=15.0
           bash Scripts/test-renderer.sh
           bash Scripts/test-sharing-attempt.sh
+          python3 -B ../builder/personal/tests/voice_picker_check.py
       - name: Compile device app and run upstream tests
         working-directory: app
         shell: bash
