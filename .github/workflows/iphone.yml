@@ -52,7 +52,7 @@ jobs:
           set -euo pipefail
           export MACOSX_DEPLOYMENT_TARGET=15.0
           python3 -B ../builder/personal/tests/proxy_check.py
-      - name: Verify screen pacing, heat response and sharing recovery
+      - name: Test frame pacing, sharing recovery, speech and keyboard delivery
         working-directory: app
         shell: bash
         run: |
@@ -61,12 +61,22 @@ jobs:
           bash Scripts/test-renderer.sh
           bash Scripts/test-sharing-attempt.sh
           python3 -B ../builder/personal/tests/voice_picker_check.py
+          bash Scripts/test-bulk-text.sh
+          bash Scripts/test-native-callbacks.sh
       - name: Compile device app and run upstream tests
         working-directory: app
         shell: bash
         run: |
           set -euo pipefail
           bash Scripts/build-macos.sh
+      - name: Verify the native clipboard and screenshot scheduler
+        working-directory: app
+        shell: bash
+        run: |
+          set -euo pipefail
+          export RUSTUP_TOOLCHAIN=1.95.0
+          python3 -B ../builder/personal/tests/text_input_check.py
+          bash Scripts/test-launch-worker.sh
       - name: Check the unsigned app, its extensions and the native patch
         if: always() && !cancelled()
         working-directory: app

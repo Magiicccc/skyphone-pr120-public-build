@@ -11,6 +11,7 @@ import mandarin
 import proxy_route
 import proxy_ui
 import thermal
+import text_input
 import voice_picker
 
 HERE = Path(__file__).resolve().parent
@@ -177,3 +178,4 @@ if __name__ == "__main__":
     configure(checkout)
     thermal.apply(checkout)
     voice_picker.apply(checkout)
+    text_input.apply(checkout)
