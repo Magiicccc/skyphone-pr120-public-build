@@ -52,6 +52,14 @@ jobs:
           set -euo pipefail
           export MACOSX_DEPLOYMENT_TARGET=15.0
           python3 -B ../builder/personal/tests/proxy_check.py
+      - name: Verify screen pacing, heat response and sharing recovery
+        working-directory: app
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MACOSX_DEPLOYMENT_TARGET=15.0
+          bash Scripts/test-renderer.sh
+          bash Scripts/test-sharing-attempt.sh
       - name: Compile device app and run upstream tests
         working-directory: app
         shell: bash

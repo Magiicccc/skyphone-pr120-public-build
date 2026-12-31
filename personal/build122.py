@@ -10,6 +10,7 @@ import sys
 import mandarin
 import proxy_route
 import proxy_ui
+import thermal
 
 HERE = Path(__file__).resolve().parent
 APP = "Examples/CellUseDemo/"
@@ -173,3 +174,4 @@ if __name__ == "__main__":
     session(checkout)
     support_personal_signing(checkout)
     configure(checkout)
+    thermal.apply(checkout)
