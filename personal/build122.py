@@ -14,6 +14,7 @@ import proxy_ui
 HERE = Path(__file__).resolve().parent
 APP = "Examples/CellUseDemo/"
 ID = "net.localtest.skyphonepr120.ipa443e657"
+BUILD = "1223"
 
 
 def once(text, old, new):
@@ -123,11 +124,15 @@ def support_personal_signing(root):
 
 
 def configure(root):
+    # DeviceHub's DiagnosticWireContext rejects dotted CFBundleVersion values
+    # before discovery starts. Keep the marketing version separate.
+    if not re.fullmatch(r"[0-9]{1,20}", BUILD):
+        raise ValueError("DeviceHub requires a numeric build number of 1 to 20 digits")
     for name in ("Config/Info.plist", "Config/Activity.plist", "Templates/EmbeddedTunnel/Info.plist"):
         path = root / name
         info = plistlib.loads(path.read_bytes())
         assert info["CFBundleVersion"] == "122"
-        info["CFBundleVersion"] = "122.2"
+        info["CFBundleVersion"] = BUILD
         info["CFBundleDisplayName"] = "SkyPhone 连接" if "Tunnel" in name else "SkyPhone Fix"
         if name == "Config/Info.plist":
             assert info["NSSupportsLiveActivities"] and info["NSSupportsLiveActivitiesFrequentUpdates"]
