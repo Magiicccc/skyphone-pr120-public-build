@@ -171,6 +171,9 @@ if __name__ == "__main__":
     release_build(checkout)
     mandarin.apply(checkout)
     localize(checkout)
+    edit(checkout / "Scripts/test-sharing-attempt.sh",
+         'sharingMessage.contains("Tap Start sharing")',
+         'sharingMessage == "共享已中断。轻点“开始共享”，保持 SkyPhone 在前台，直到开始聆听。"')
     proxy_route.apply(checkout)
     proxy_ui.apply(checkout)
     session(checkout)

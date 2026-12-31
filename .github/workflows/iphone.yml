@@ -33,6 +33,7 @@ jobs:
           git diff --check
           git diff --exit-code -- project.yml Config/SkyPhone.entitlements Templates/EmbeddedTunnel/PacketTunnelProvider.swift
       - name: Prepare Xcode and Rust
+        id: prepare
         shell: bash
         run: |
           set -euo pipefail
@@ -64,12 +65,15 @@ jobs:
           bash Scripts/test-bulk-text.sh
           bash Scripts/test-native-callbacks.sh
       - name: Compile device app and run upstream tests
+        if: "!cancelled() && steps.prepare.outcome == 'success'"
+        id: compile
         working-directory: app
         shell: bash
         run: |
           set -euo pipefail
           bash Scripts/build-macos.sh
       - name: Verify the native clipboard and screenshot scheduler
+        if: "!cancelled() && steps.compile.outcome == 'success'"
         working-directory: app
         shell: bash
         run: |
@@ -78,7 +82,7 @@ jobs:
           python3 -B ../builder/personal/tests/text_input_check.py
           bash Scripts/test-launch-worker.sh
       - name: Check the unsigned app, its extensions and the native patch
-        if: always() && !cancelled()
+        if: success()
         working-directory: app
         shell: bash
         run: |
@@ -109,7 +113,7 @@ jobs:
           printf '%s\n' "$HEAD_SHA" > commit.txt
           xcodebuild -version >> commit.txt
       - name: Upload only the verified unsigned app and checksums
-        if: always() && !cancelled() && hashFiles('output/SHA256SUMS') != ''
+        if: success() && hashFiles('output/SHA256SUMS') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: SkyPhone-Fix-zh
